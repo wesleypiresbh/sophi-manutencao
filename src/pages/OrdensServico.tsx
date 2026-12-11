@@ -80,7 +80,6 @@ export default function OrdensServico() {
   const isOficina = profile?.role === 'oficina' || isAdmin
   const isAgencia = profile?.role === 'agencia' || isAdmin
 
-  // Permite o Admin editar o orçamento em qualquer status, Oficina só antes de enviar
   const podeEditarOrcamento = isAdmin || (isOficina && osSelecionada?.status !== 'Aguardando aprovação')
 
   async function carregar() {
@@ -188,14 +187,16 @@ export default function OrdensServico() {
       .reduce((acc, curr) => acc + Number(curr.valor), 0)
     const subtotal = totalServicos + (parseFloat(valorCustom) || 0)
     const desc = parseFloat(descontoEdit) || 0
-    return Math.max(0, subtotal - desc) // Evita valor negativo
+    return Math.max(0, subtotal - desc)
   }
 
   async function enviarOrcamento(id: string) {
     if (!diagnosticoEdit) return alert('Preencha o diagnóstico antes de enviar o orçamento.')
     setSalvando(true)
 
-    let textoLaudo = diagnosticoEdit
+    // Limpa a string de serviços antigos caso o admin esteja reeditando
+    let textoLaudo = diagnosticoEdit.split('Serviços executados:')[0].trim()
+    
     const nomesServicos = servicosDisponiveis.filter(s => servicosSelecionados.includes(s.id)).map(s => s.nome)
     if (nomesServicos.length > 0) {
       textoLaudo += `\n\nServiços executados:\n- ${nomesServicos.join('\n- ')}`
@@ -283,7 +284,8 @@ export default function OrdensServico() {
 
   async function abrirDetalhes(os: OS) {
     setOsSelecionada(os); 
-    setDiagnosticoEdit(os.diagnostico || ''); 
+    // Limpa os serviços executados da visualização no textarea
+    setDiagnosticoEdit(os.diagnostico ? os.diagnostico.split('Serviços executados:')[0].trim() : ''); 
     setServicosSelecionados([]); 
     setValorCustom(''); 
     setDescontoEdit(os.desconto?.toString() || ''); 
@@ -357,21 +359,19 @@ export default function OrdensServico() {
 
     const fotosInfo = fotos.filter(f => f.categoria === 'info')
     
+    // Limpa a descrição do laudo, removendo os "Serviços executados" para o termo de entrega
+    const laudoLimpo = osSelecionada.diagnostico?.split('Serviços executados:')[0].trim() || 'Manutenção concluída e testada.';
+
     let html = '<html><head><meta charset="utf-8"><title>Comprovante OS ' + osSelecionada.numero_os + '</title>'
     html += '<style>body{font-family:Arial,sans-serif;padding:40px;color:#333;font-size:14px}h1{font-size:20px;border-bottom:2px solid #1e5aa8;padding-bottom:10px;color:#1e5aa8}table{width:100%;border-collapse:collapse;margin-top:20px}td{padding:8px;border-bottom:1px solid #ddd}td:first-child{font-weight:bold;width:30%;color:#555}.fotos{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}.foto{width:150px;height:150px;border:1px solid #ccc;object-fit:cover;}.ass{margin-top:80px;display:flex;gap:40px}.ass div{flex:1;border-top:1px solid #000;padding-top:10px;text-align:center;font-weight:bold;}</style></head><body>'
-    html += '<h1>Termo de Entrega de Equipamento - Sophi Agência</h1><table>'
+    
+    html += '<h1>Termo de Responsabilidade e Entrega de Equipamento</h1><table>'
     html += '<tr><td>OS Número</td><td>' + osSelecionada.numero_os + '</td></tr>'
     html += '<tr><td>Equipamento</td><td>' + (osSelecionada.equipamento?.marca_modelo || '') + '</td></tr>'
     html += '<tr><td>Número de Série</td><td>' + (osSelecionada.equipamento?.numero_serie || '—') + '</td></tr>'
     html += '<tr><td>Especificações</td><td>RAM: ' + (osSelecionada.equipamento?.memoria || '—') + ' | Armazenamento: ' + (osSelecionada.equipamento?.armazenamento || '—') + '</td></tr>'
     html += '<tr><td>Data da Entrega</td><td>' + brData(new Date().toISOString().slice(0,10)) + '</td></tr>'
-    html += '<tr><td>Laudo Técnico</td><td style="white-space:pre-wrap">' + (osSelecionada.diagnostico || 'Manutenção concluída e testada.') + '</td></tr>'
-    
-    if (osSelecionada.desconto && osSelecionada.desconto > 0) {
-      html += '<tr><td>Desconto Aplicado</td><td style="color:red">- ' + brMoeda(osSelecionada.desconto) + '</td></tr>'
-    }
-    
-    html += '<tr><td>Valor Final</td><td><b>' + brMoeda(osSelecionada.valor) + '</b></td></tr>'
+    html += '<tr><td>Laudo Técnico</td><td style="white-space:pre-wrap">' + laudoLimpo + '</td></tr>'
     html += '</table>'
 
     if (fotosInfo.length > 0) {
@@ -383,7 +383,8 @@ export default function OrdensServico() {
       html += '</div>'
     }
 
-    html += '<p style="margin-top:30px;font-size:12px;color:#666;">Declaro que recebi o equipamento acima descrito em perfeito estado de funcionamento e com as especificações listadas.</p><div class="ass"><div>Assinatura do Funcionário</div><div>Assinatura do Técnico</div></div></body></html>'
+    html += '<p style="margin-top:30px;font-size:12px;color:#666;text-align:justify;">Declaro que recebi da Sophi Agência o equipamento acima descrito em perfeito estado de funcionamento e com as especificações listadas. Assumo a responsabilidade pela guarda e conservação do bem, comprometendo-me a devolvê-lo nas mesmas condições em que o recebi, ciente de que o extravio, perda ou danos por mau uso estarão sujeitos às medidas administrativas e legais cabíveis.</p>'
+    html += '<div class="ass"><div>Assinatura do Funcionário</div><div>Assinatura do Técnico</div></div></body></html>'
     
     w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 400)
   }
@@ -559,7 +560,7 @@ export default function OrdensServico() {
                   </>
                 ) : (
                   <div className="p-4 border border-slate-200 rounded-md text-sm bg-slate-50 min-h-[100px]">
-                    <p className="whitespace-pre-wrap mb-4">{osSelecionada.diagnostico || 'Nenhum diagnóstico registrado ainda.'}</p>
+                    <p className="whitespace-pre-wrap mb-4">{osSelecionada.diagnostico ? osSelecionada.diagnostico.split('Serviços executados:')[0].trim() : 'Nenhum diagnóstico registrado ainda.'}</p>
                     <div className="pt-2 border-t border-slate-200 space-y-1">
                       {osSelecionada.desconto && osSelecionada.desconto > 0 ? (
                         <p className="text-red-500 font-semibold text-sm">Desconto concedido: - {brMoeda(osSelecionada.desconto)}</p>
