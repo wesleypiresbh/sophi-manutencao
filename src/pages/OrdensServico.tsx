@@ -14,6 +14,7 @@ type OS = {
   defeito_relatado: string | null
   diagnostico: string | null
   valor: number | null
+  desconto: number | null
   data_entrada: string
   equipamento_id: string
   equipamento: { marca_modelo: string, numero_serie: string | null, memoria: string | null, armazenamento: string | null }
@@ -66,9 +67,10 @@ export default function OrdensServico() {
   const [uploadingFoto, setUploadingFoto] = useState(false)
   const [diagnosticoEdit, setDiagnosticoEdit] = useState('')
   
-  // Controle de Serviços
+  // Controle de Serviços e Valores
   const [servicosSelecionados, setServicosSelecionados] = useState<string[]>([])
   const [valorCustom, setValorCustom] = useState('')
+  const [descontoEdit, setDescontoEdit] = useState('')
 
   // Controle de Atualização de Hardware
   const [novaMemoria, setNovaMemoria] = useState('')
@@ -77,6 +79,9 @@ export default function OrdensServico() {
   const isAdmin = profile?.role === 'admin'
   const isOficina = profile?.role === 'oficina' || isAdmin
   const isAgencia = profile?.role === 'agencia' || isAdmin
+
+  // Permite o Admin editar o orçamento em qualquer status, Oficina só antes de enviar
+  const podeEditarOrcamento = isAdmin || (isOficina && osSelecionada?.status !== 'Aguardando aprovação')
 
   async function carregar() {
     setCarregando(true)
@@ -181,7 +186,9 @@ export default function OrdensServico() {
     const totalServicos = servicosDisponiveis
       .filter(s => servicosSelecionados.includes(s.id))
       .reduce((acc, curr) => acc + Number(curr.valor), 0)
-    return totalServicos + (parseFloat(valorCustom) || 0)
+    const subtotal = totalServicos + (parseFloat(valorCustom) || 0)
+    const desc = parseFloat(descontoEdit) || 0
+    return Math.max(0, subtotal - desc) // Evita valor negativo
   }
 
   async function enviarOrcamento(id: string) {
@@ -197,6 +204,7 @@ export default function OrdensServico() {
     const { error } = await supabase.from('ordens_servico').update({ 
       diagnostico: textoLaudo, 
       valor: calcularTotal(),
+      desconto: parseFloat(descontoEdit) || 0,
       status: 'Aguardando aprovação'
     }).eq('id', id)
     
@@ -277,7 +285,8 @@ export default function OrdensServico() {
     setOsSelecionada(os); 
     setDiagnosticoEdit(os.diagnostico || ''); 
     setServicosSelecionados([]); 
-    setValorCustom(os.valor?.toString() || ''); 
+    setValorCustom(''); 
+    setDescontoEdit(os.desconto?.toString() || ''); 
     setNovaMemoria(os.equipamento?.memoria || ''); 
     setNovoArmazenamento(os.equipamento?.armazenamento || ''); 
     setModalDetalhesAberto(true)
@@ -357,7 +366,12 @@ export default function OrdensServico() {
     html += '<tr><td>Especificações</td><td>RAM: ' + (osSelecionada.equipamento?.memoria || '—') + ' | Armazenamento: ' + (osSelecionada.equipamento?.armazenamento || '—') + '</td></tr>'
     html += '<tr><td>Data da Entrega</td><td>' + brData(new Date().toISOString().slice(0,10)) + '</td></tr>'
     html += '<tr><td>Laudo Técnico</td><td style="white-space:pre-wrap">' + (osSelecionada.diagnostico || 'Manutenção concluída e testada.') + '</td></tr>'
-    html += '<tr><td>Valor do Serviço</td><td>' + brMoeda(osSelecionada.valor) + '</td></tr>'
+    
+    if (osSelecionada.desconto && osSelecionada.desconto > 0) {
+      html += '<tr><td>Desconto Aplicado</td><td style="color:red">- ' + brMoeda(osSelecionada.desconto) + '</td></tr>'
+    }
+    
+    html += '<tr><td>Valor Final</td><td><b>' + brMoeda(osSelecionada.valor) + '</b></td></tr>'
     html += '</table>'
 
     if (fotosInfo.length > 0) {
@@ -500,7 +514,7 @@ export default function OrdensServico() {
 
               <div>
                 <label className="text-xs font-bold text-slate-600 uppercase block mb-2">Diagnóstico Interno / Laudo</label>
-                {isOficina && osSelecionada.status !== 'Aguardando aprovação' ? (
+                {podeEditarOrcamento ? (
                   <>
                     <textarea className="w-full px-3 py-2 border border-slate-200 rounded-md text-sm min-h-[100px] focus:ring-2 focus:ring-sophi-500/40 mb-4" value={diagnosticoEdit} onChange={e => setDiagnosticoEdit(e.target.value)} placeholder="Descreva o problema encontrado..." />
                     
@@ -521,10 +535,14 @@ export default function OrdensServico() {
                         ))}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-4 items-end border-t border-slate-100 pt-3">
+                      <div className="grid grid-cols-3 gap-4 items-end border-t border-slate-100 pt-3">
                         <div>
                           <label className="text-xs font-bold text-slate-600 uppercase block mb-1">Outros valores (R$)</label>
                           <Input type="number" step="0.01" value={valorCustom} onChange={e => setValorCustom(e.target.value)} placeholder="0,00" />
+                        </div>
+                        <div>
+                          <label className="text-xs font-bold text-red-600 uppercase block mb-1">Desconto (R$)</label>
+                          <Input type="number" step="0.01" value={descontoEdit} onChange={e => setDescontoEdit(e.target.value)} placeholder="0,00" className="border-red-200 focus:ring-red-500/40" />
                         </div>
                         <div className="text-right">
                           <div className="text-xs text-slate-500 uppercase font-bold">Total do Orçamento</div>
@@ -535,15 +553,18 @@ export default function OrdensServico() {
 
                     <div className="flex justify-end mt-4">
                       <Button onClick={() => enviarOrcamento(osSelecionada.id)} disabled={salvando} className="bg-orange-500 hover:bg-orange-600 px-6 py-2">
-                        {salvando ? 'Enviando...' : 'Enviar p/ Aprovação'}
+                        {salvando ? 'Salvando...' : osSelecionada.status === 'Aguardando aprovação' ? 'Atualizar Orçamento' : 'Enviar p/ Aprovação'}
                       </Button>
                     </div>
                   </>
                 ) : (
                   <div className="p-4 border border-slate-200 rounded-md text-sm bg-slate-50 min-h-[100px]">
                     <p className="whitespace-pre-wrap mb-4">{osSelecionada.diagnostico || 'Nenhum diagnóstico registrado ainda.'}</p>
-                    <div className="pt-2 border-t border-slate-200">
-                      <span className="font-bold text-sophi-600 text-base">Valor Total: {brMoeda(osSelecionada.valor)}</span>
+                    <div className="pt-2 border-t border-slate-200 space-y-1">
+                      {osSelecionada.desconto && osSelecionada.desconto > 0 ? (
+                        <p className="text-red-500 font-semibold text-sm">Desconto concedido: - {brMoeda(osSelecionada.desconto)}</p>
+                      ) : null}
+                      <span className="font-bold text-sophi-600 text-base block">Valor Final: {brMoeda(osSelecionada.valor)}</span>
                     </div>
                   </div>
                 )}
@@ -569,23 +590,9 @@ export default function OrdensServico() {
                       return (
                         <div key={f.id} className="relative group rounded-md overflow-hidden border border-slate-200 aspect-square">
                           <img src={data.publicUrl} alt={f.nome_original} className="w-full h-full object-cover" />
-                          
-                          {/* Link de ampliar - z-0 */}
                           <a href={data.publicUrl} target="_blank" rel="noreferrer" className="absolute inset-0 z-0 bg-black/0 group-hover:bg-black/20 transition flex items-center justify-center text-white opacity-0 group-hover:opacity-100">🔍</a>
-                          
-                          {/* Botão de excluir - z-10 e stopPropagation */}
                           {isOficina && (
-                            <button 
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                excluirFoto(f);
-                              }} 
-                              className="absolute top-1 right-1 z-10 bg-red-600 hover:bg-red-700 text-white rounded-full w-6 h-6 text-xs shadow flex items-center justify-center cursor-pointer transition" 
-                              title="Excluir foto"
-                            >
-                              ✕
-                            </button>
+                            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); excluirFoto(f); }} className="absolute top-1 right-1 z-10 bg-red-600 hover:bg-red-700 text-white rounded-full w-6 h-6 text-xs shadow flex items-center justify-center cursor-pointer transition" title="Excluir foto">✕</button>
                           )}
                         </div>
                       )
@@ -616,23 +623,9 @@ export default function OrdensServico() {
                       return (
                         <div key={f.id} className="relative group rounded-md overflow-hidden border border-blue-200 aspect-square bg-white">
                           <img src={data.publicUrl} alt={f.nome_original} className="w-full h-full object-cover" />
-                          
-                          {/* Link de ampliar - z-0 */}
                           <a href={data.publicUrl} target="_blank" rel="noreferrer" className="absolute inset-0 z-0 bg-black/0 group-hover:bg-black/20 transition flex items-center justify-center text-white opacity-0 group-hover:opacity-100">🔍</a>
-                          
-                          {/* Botão de excluir - z-10 e stopPropagation */}
                           {isOficina && (
-                            <button 
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                excluirFoto(f);
-                              }} 
-                              className="absolute top-1 right-1 z-10 bg-red-600 hover:bg-red-700 text-white rounded-full w-6 h-6 text-xs shadow flex items-center justify-center cursor-pointer transition" 
-                              title="Excluir foto"
-                            >
-                              ✕
-                            </button>
+                            <button onClick={(e) => { e.preventDefault(); e.stopPropagation(); excluirFoto(f); }} className="absolute top-1 right-1 z-10 bg-red-600 hover:bg-red-700 text-white rounded-full w-6 h-6 text-xs shadow flex items-center justify-center cursor-pointer transition" title="Excluir foto">✕</button>
                           )}
                         </div>
                       )
